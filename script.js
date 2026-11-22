@@ -10,59 +10,22 @@
   const isFinePointer = window.matchMedia('(pointer: fine)').matches;
 
   /* ------------------------------------------------------------------------
-     1. CUSTOM CONTRAST CURSOR & MAGNETIC MICRO-INTERACTIONS
+     1. MAGNETIC MICRO-INTERACTIONS (NATIVE BROWSER CURSOR RESTORED)
      ------------------------------------------------------------------------ */
-  function initCursorAndMagnetic() {
-    const dot = document.getElementById('cursor-dot');
-    const ring = document.getElementById('cursor-ring');
-    if (!dot || !ring || !isFinePointer) return;
+  function initMagneticInteractions() {
+    if (prefersReducedMotion) return;
 
-    let mouseX = window.innerWidth / 2;
-    let mouseY = window.innerHeight / 2;
-    let ringX = mouseX;
-    let ringY = mouseY;
-
-    window.addEventListener('mousemove', (e) => {
-      mouseX = e.clientX;
-      mouseY = e.clientY;
-      dot.style.transform = `translate3d(${mouseX}px, ${mouseY}px, 0) translate(-50%, -50%)`;
-      document.documentElement.style.setProperty('--mx', `${mouseX}px`);
-      document.documentElement.style.setProperty('--my', `${mouseY}px`);
-    }, { passive: true });
-
-    const renderLoop = () => {
-      ringX += (mouseX - ringX) * 0.18;
-      ringY += (mouseY - ringY) * 0.18;
-      ring.style.transform = `translate3d(${ringX}px, ${ringY}px, 0) translate(-50%, -50%)`;
-      requestAnimationFrame(renderLoop);
-    };
-    requestAnimationFrame(renderLoop);
-
-    const interactiveSelectors = 'a, button, input, textarea, select, .practice-card, .project-card';
-    document.addEventListener('mouseover', (e) => {
-      if (e.target.closest(interactiveSelectors)) {
-        document.body.classList.add('hovering');
-      }
-    });
-    document.addEventListener('mouseout', (e) => {
-      if (e.target.closest(interactiveSelectors)) {
-        document.body.classList.remove('hovering');
-      }
-    });
-
-    if (!prefersReducedMotion) {
-      document.querySelectorAll('[data-magnetic]').forEach((el) => {
-        el.addEventListener('mousemove', (e) => {
-          const rect = el.getBoundingClientRect();
-          const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.22;
-          const dy = (e.clientY - (rect.top + rect.height / 2)) * 0.22;
-          el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-        });
-        el.addEventListener('mouseleave', () => {
-          el.style.transform = '';
-        });
+    document.querySelectorAll('[data-magnetic]').forEach((el) => {
+      el.addEventListener('mousemove', (e) => {
+        const rect = el.getBoundingClientRect();
+        const dx = (e.clientX - (rect.left + rect.width / 2)) * 0.22;
+        const dy = (e.clientY - (rect.top + rect.height / 2)) * 0.22;
+        el.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       });
-    }
+      el.addEventListener('mouseleave', () => {
+        el.style.transform = '';
+      });
+    });
   }
 
   /* ------------------------------------------------------------------------
@@ -562,13 +525,54 @@
                         return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                       }
 
+                      function resolveArticleImageUrl(rawPath, baseUrl) {
+                        if (!rawPath || typeof rawPath !== 'string') return null;
+                        const trimmed = rawPath.trim();
+                        if (!trimmed) return null;
+                        // Strict security filtering: reject unsafe schemes
+                        if (/^(?:javascript|data|file|vbscript):/i.test(trimmed)) return null;
+                        // Secure external HTTPS URLs pass through directly
+                        if (/^https:\/\//i.test(trimmed)) return trimmed;
+                        // Insecure http is rejected to ensure HTTPS-only compliance
+                        if (/^http:\/\//i.test(trimmed)) return null;
+                        try {
+                          const loc = new URL(baseUrl || window.location.href);
+                          const cleanRelative = trimmed.replace(/^\/+/, '');
+                          const baseDir = loc.pathname.substring(0, loc.pathname.lastIndexOf('/') + 1) || '/';
+                          return new URL(cleanRelative, loc.origin + baseDir).href;
+                        } catch (e) {
+                          return null;
+                        }
+                      }
+
+                      grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+                      if (ordered.length === 1) grid.classList.add('featured-single');
+                      else if (ordered.length === 2) grid.classList.add('featured-dual');
+                      else if (ordered.length === 3) grid.classList.add('featured-trio');
+
                       grid.innerHTML = ordered.map(a => {
                         const meta = SERIES_MAP[a.category_id] || SERIES_MAP[a.series] || { name: 'Technical Paper', accent: '#c4b5fd', class: 'series-research-whitepapers' };
                         const dateStr = a.published_at ? new Date(a.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Nov 2026';
+                        const resolvedImg = resolveArticleImageUrl(a.featured_image);
+                        const coverHtml = resolvedImg
+                          ? `<div class="insight-cover-wrap">
+                               <img src="${escapeHtml(resolvedImg)}" alt="${escapeHtml(a.title)}" class="insight-cover-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+                               <div class="insight-cover-fallback" style="display: none; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
+                                 <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
+                                 <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
+                               </div>
+                             </div>`
+                          : `<div class="insight-cover-wrap">
+                               <div class="insight-cover-fallback" style="display: flex; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
+                                 <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
+                                 <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
+                               </div>
+                             </div>`;
 
                         return `
-                          <a href="https://blog.greycircuit.tech/article.html?slug=${encodeURIComponent(a.slug)}" class="insight-card glass-panel article-card ${meta.class} reveal-on-scroll is-revealed" data-series="${escapeHtml(a.category_id || '')}">
-                            <div>
+                          <a href="https://blog.greycircuit.tech/article.html?slug=${encodeURIComponent(a.slug)}" class="insight-card glass-panel article-card ${meta.class} reveal-on-scroll is-visible" data-series="${escapeHtml(a.category_id || '')}">
+                            ${coverHtml}
+                            <div class="insight-card-content">
                               <div class="status-pill font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent}; border-color: ${meta.accent}44;">
                                 ${escapeHtml(meta.name)}
                               </div>
@@ -607,7 +611,7 @@
      BOOT
      ------------------------------------------------------------------------ */
   document.addEventListener('DOMContentLoaded', () => {
-    initCursorAndMagnetic();
+    initMagneticInteractions();
     initNavigation();
     initScrollRevealsAndCounters();
     initCircuitTimeline();
