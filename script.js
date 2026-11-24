@@ -433,177 +433,269 @@
   /* ------------------------------------------------------------------------
      7. DYNAMIC CMS HYDRATION (SUPABASE + FAIL-SAFE LOCAL FALLBACK)
      ------------------------------------------------------------------------ */
-  async function initDynamicCmsContent() {
-    try {
-      const cfg = window.__GCT_CONFIG__ || null;
-      if (!cfg || !cfg.supabaseUrl || !cfg.anonKey) return;
+  async function hydrateInsightsSection(cfg, popularData) {
+    const grid = document.getElementById('insights-grid');
+    if (!grid) return;
 
+    // Loading State: Restrained Skeletons
+    grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+    grid.innerHTML = `
+      <div class="insights-skeleton-card glass-panel" aria-hidden="true">
+        <div class="skeleton-shimmer skeleton-cover"></div>
+        <div class="skeleton-shimmer skeleton-pill"></div>
+        <div class="skeleton-shimmer skeleton-title"></div>
+        <div class="skeleton-shimmer skeleton-text"></div>
+        <div class="skeleton-shimmer skeleton-meta"></div>
+      </div>
+    `;
+
+    try {
+      if (!cfg || !cfg.supabaseUrl || !cfg.anonKey) {
+        throw new Error('Supabase client credentials not configured');
+      }
+
+      let articles = [];
+      const pinnedSlugs = Array.isArray(popularData && popularData.pinnedSlugs)
+        ? popularData.pinnedSlugs.filter(Boolean).slice(0, 3)
+        : [];
+
+      // Step A: Attempt to retrieve pinned articles if specified
+      if (pinnedSlugs.length > 0) {
+        try {
+          const inFilter = pinnedSlugs.map(s => `"${s}"`).join(',');
+          const pinnedRes = await fetch(
+            `${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&slug=in.(${inFilter})&select=id,title,slug,status,excerpt,featured_image,reading_time_minutes,published_at,category_id,categories(id,name,slug,accent_color)`,
+            { headers: { apikey: cfg.anonKey } }
+          );
+          if (pinnedRes.ok) {
+            const fetchedPinned = await pinnedRes.json();
+            if (Array.isArray(fetchedPinned)) {
+              articles = pinnedSlugs
+                .map(s => fetchedPinned.find(a => a.slug === s && (!a.status || a.status === 'published')))
+                .filter(Boolean);
+            }
+          }
+        } catch (pinnedErr) {
+          console.warn('[GCT Insights] Pinned articles query fallback:', pinnedErr.message);
+        }
+      }
+
+      // Step B: Backfill with latest published articles if pinned slugs returned < 3 (or 0)
+      if (articles.length < 3) {
+        const recentRes = await fetch(
+          `${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&select=id,title,slug,status,excerpt,featured_image,reading_time_minutes,published_at,category_id,categories(id,name,slug,accent_color)&order=published_at.desc&limit=6`,
+          { headers: { apikey: cfg.anonKey } }
+        );
+        if (!recentRes.ok) {
+          throw new Error(`Failed to fetch articles: HTTP ${recentRes.status}`);
+        }
+        const recentArticles = await recentRes.json();
+        if (Array.isArray(recentArticles)) {
+          const existingSlugs = new Set(articles.map(a => a.slug));
+          for (const ra of recentArticles) {
+            if (articles.length >= 3) break;
+            if (ra && (!ra.status || ra.status === 'published') && !existingSlugs.has(ra.slug)) {
+              articles.push(ra);
+              existingSlugs.add(ra.slug);
+            }
+          }
+        }
+      }
+
+      // Defensive integrity filter: Strictly published only
+      articles = articles.filter(a => a && (!a.status || a.status === 'published') && a.slug && a.title);
+
+      // Empty State
+      if (articles.length === 0) {
+        grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+        grid.innerHTML = `
+          <div class="empty-insights-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px dashed rgba(255, 255, 255, 0.1); border-radius: 12px; background: rgba(255, 255, 255, 0.015);">
+            <p style="margin: 0; font-size: 13px; color: var(--text-secondary);">New research publications and technical field notes are currently in editorial review.</p>
+          </div>
+        `;
+        return;
+      }
+
+      // Success State
+      grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+      if (articles.length === 1) grid.classList.add('featured-single');
+      else if (articles.length === 2) grid.classList.add('featured-dual');
+      else if (articles.length === 3) grid.classList.add('featured-trio');
+
+      const SERIES_MAP = {
+        'gct-threatscape': { name: 'GCT THREATSCAPE', accent: '#f43f5e', class: 'series-threatscape' },
+        'gct-field-notes': { name: 'GCT Cybersecurity Field Notes', accent: '#38bdf8', class: 'series-field-notes' },
+        'cybersecurity-intelligence': { name: 'Cybersecurity Intelligence Series', accent: '#7c3aed', class: 'series-cybersecurity-intelligence' },
+        'regulatory-compliance': { name: 'Cybersecurity Regulatory & Compliance Series', accent: '#f59e0b', class: 'series-regulatory-compliance' },
+        'automation-engineering': { name: 'Automation & Engineering', accent: '#10b981', class: 'series-automation-engineering' },
+        'research-whitepapers': { name: 'Research & Whitepapers', accent: '#c4b5fd', class: 'series-research-whitepapers' },
+        '60abe20f-db1e-4e1c-87b0-2a163df609e4': { name: 'GCT THREATSCAPE', accent: '#f43f5e', class: 'series-threatscape' },
+        'dac2f9ab-0df2-41e9-9dfc-0e6a79549a4c': { name: 'GCT Cybersecurity Field Notes', accent: '#38bdf8', class: 'series-field-notes' },
+        '40580317-0092-470e-bc55-a16fc4fe23e5': { name: 'Cybersecurity Intelligence Series', accent: '#7c3aed', class: 'series-cybersecurity-intelligence' },
+        '3c080890-182f-4d70-9295-7f3da2babdd7': { name: 'Cybersecurity Regulatory & Compliance Series', accent: '#f59e0b', class: 'series-regulatory-compliance' },
+        '9d20122e-02dd-47c5-b67a-bf3f97930d4d': { name: 'Automation & Engineering', accent: '#10b981', class: 'series-automation-engineering' },
+        '5bde1b8d-0d1b-449a-aaa9-b7c52ac3b517': { name: 'Research & Whitepapers', accent: '#c4b5fd', class: 'series-research-whitepapers' }
+      };
+
+      function escapeHtml(str) {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      }
+
+      function resolveArticleImageUrl(rawPath, baseUrl) {
+        if (!rawPath || typeof rawPath !== 'string') return null;
+        const trimmed = rawPath.trim();
+        if (!trimmed) return null;
+        if (/^(?:javascript|data|file|vbscript):/i.test(trimmed)) return null;
+        if (/^https:\/\//i.test(trimmed)) return trimmed;
+        if (/^http:\/\//i.test(trimmed)) return null;
+        try {
+          const loc = new URL(baseUrl || window.location.href);
+          const cleanRelative = trimmed.replace(/^\/+/, '');
+          const baseDir = loc.pathname.substring(0, loc.pathname.lastIndexOf('/') + 1) || '/';
+          return new URL(cleanRelative, loc.origin + baseDir).href;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      grid.innerHTML = articles.map(a => {
+        const catObj = a.categories || {};
+        const catSlug = catObj.slug || a.category_id || '';
+        const mapped = SERIES_MAP[catSlug] || SERIES_MAP[a.category_id] || {};
+        const meta = {
+          name: catObj.name || mapped.name || 'Insights & Research',
+          accent: catObj.accent_color || mapped.accent || '#c4b5fd',
+          class: mapped.class || 'series-research-whitepapers'
+        };
+
+        const dateStr = a.published_at
+          ? new Date(a.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+          : 'Nov 2026';
+
+        const resolvedImg = resolveArticleImageUrl(a.featured_image);
+        const coverHtml = resolvedImg
+          ? `<div class="insight-cover-wrap">
+               <img src="${escapeHtml(resolvedImg)}" alt="${escapeHtml(a.title)}" class="insight-cover-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+               <div class="insight-cover-fallback" style="display: none; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
+                 <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
+                 <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
+               </div>
+             </div>`
+          : `<div class="insight-cover-wrap">
+               <div class="insight-cover-fallback" style="display: flex; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
+                 <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
+                 <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
+               </div>
+             </div>`;
+
+        // Direct canonical article URL on public blog
+        const articleUrl = `https://blog.greycircuit.tech/article?slug=${encodeURIComponent(a.slug)}`;
+
+        return `
+          <a href="${articleUrl}" class="insight-card glass-panel article-card ${meta.class} reveal-on-scroll is-visible" data-series="${escapeHtml(catSlug)}">
+            ${coverHtml}
+            <div class="insight-card-content">
+              <div class="status-pill font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent}; border-color: ${meta.accent}44;">
+                ${escapeHtml(meta.name)}
+              </div>
+              <h3 class="font-display">${escapeHtml(a.title)}</h3>
+              <p>${escapeHtml(a.excerpt || '')}</p>
+            </div>
+            <div class="article-meta font-mono text-2xs">
+              <span>By ${escapeHtml(a.author || 'Ajoy A G')} • ${dateStr}</span>
+              <span class="article-read-action font-mono text-2xs" style="color: ${meta.accent};">Read Publication <span aria-hidden="true">→</span></span>
+            </div>
+          </a>
+        `;
+      }).join('');
+
+    } catch (err) {
+      console.warn('[GCT Insights] Failed to retrieve publications:', err.message);
+      grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+      grid.innerHTML = `
+        <div class="insights-error-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px solid rgba(244, 63, 94, 0.25); border-radius: 12px; background: rgba(244, 63, 94, 0.03);">
+          <p style="margin: 0 0 0.5rem; font-size: 13px; color: #f43f5e; font-weight: 500;">Unable to load publications at this time.</p>
+          <p style="margin: 0; font-size: 12px; color: var(--text-muted);">Please check back shortly or <a href="https://blog.greycircuit.tech" style="color: var(--accent-cyan); text-decoration: underline;" target="_blank" rel="noopener noreferrer">browse all publications directly on the blog ↗</a></p>
+        </div>
+      `;
+    }
+  }
+
+  async function initDynamicCmsContent() {
+    const cfg = window.__GCT_CONFIG__ || null;
+    if (!cfg || !cfg.supabaseUrl || !cfg.anonKey) return;
+
+    let popularHandled = false;
+    let popularData = null;
+
+    try {
       const res = await fetch(`${cfg.supabaseUrl}/rest/v1/published_sections?select=*`, {
         headers: { apikey: cfg.anonKey }
       }).catch(() => null);
 
-      if (!res || !res.ok) return;
-      const sections = await res.json();
-      if (!Array.isArray(sections)) return;
+      if (res && res.ok) {
+        const sections = await res.json();
+        if (Array.isArray(sections)) {
+          for (const sec of sections) {
+            const data = sec.published_data;
+            if (!data) continue;
 
-      for (const sec of sections) {
-        const data = sec.published_data;
-        if (!data) continue;
-
-        if (sec.section_key === 'hero') {
-          const headlineEl = document.querySelector('.hero-headline, h1.font-display');
-          if (headlineEl && data.headline) headlineEl.textContent = data.headline;
-          const subheadEl = document.querySelector('.hero-subheadline, p.hero-subhead');
-          if (subheadEl && data.subheadline) subheadEl.textContent = data.subheadline;
-          const eyebrowEl = document.querySelector('.hero-badge, .status-pill');
-          if (eyebrowEl && data.eyebrow) eyebrowEl.textContent = data.eyebrow;
-        } else if (sec.section_key === 'about') {
-          const taglineEl = document.querySelector('#about .section-heading-lg');
-          if (taglineEl && data.tagline) taglineEl.textContent = data.tagline;
-          const p1 = document.querySelector('#about .narrative-block p:first-of-type');
-          if (p1 && data.paragraph1) p1.textContent = data.paragraph1;
-          const p2 = document.querySelector('#about .narrative-block p:nth-of-type(2)');
-          if (p2 && data.paragraph2) p2.textContent = data.paragraph2;
-        } else if (sec.section_key === 'metrics' && Array.isArray(data.metrics)) {
-          const cards = document.querySelectorAll('.telemetry-card, .metric-card');
-          data.metrics.forEach((m, idx) => {
-            if (cards[idx]) {
-              const valEl = cards[idx].querySelector('.telemetry-value, .metric-val, .metric-value, [data-counter-target]');
-              const lblEl = cards[idx].querySelector('.telemetry-label, .metric-label, .metric-title');
-              if (valEl && m.value) valEl.textContent = m.value;
-              if (lblEl && m.label) lblEl.textContent = m.label;
-            }
-          });
-        } else if (sec.section_key === 'sec03' && Array.isArray(data.standards)) {
-          const items = document.querySelectorAll('.outcomes-strip .outcome-item');
-          data.standards.forEach((st, idx) => {
-            if (items[idx]) {
-              const kicker = items[idx].querySelector('.outcome-kicker');
-              const strong = items[idx].querySelector('strong');
-              const p = items[idx].querySelector('p');
-              if (kicker && st.kicker) kicker.textContent = st.kicker;
-              if (strong && st.title) strong.textContent = st.title;
-              if (p && st.description) p.textContent = st.description;
-            }
-          });
-        } else if (sec.section_key === 'popular') {
-          const grid = document.getElementById('insights-grid');
-          if (grid) {
-            const pinnedSlugs = Array.isArray(data.pinnedSlugs) ? data.pinnedSlugs.filter(Boolean).slice(0, 3) : [];
-            if (pinnedSlugs.length > 0) {
-              try {
-                // Fetch only the published articles matching pinnedSlugs
-                const inFilter = pinnedSlugs.map(s => `"${s}"`).join(',');
-                const artRes = await fetch(`${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&slug=in.(${inFilter})`, {
-                  headers: { apikey: cfg.anonKey }
-                });
-                if (artRes.ok) {
-                  const fetchedArticles = await artRes.json();
-                  if (Array.isArray(fetchedArticles) && fetchedArticles.length > 0) {
-                    // Retain exact order of pinnedSlugs
-                    const ordered = pinnedSlugs
-                      .map(s => fetchedArticles.find(a => a.slug === s))
-                      .filter(Boolean);
-
-                    if (ordered.length > 0) {
-                      const SERIES_MAP = {
-                        'gct-threatscape': { name: 'GCT THREATSCAPE', accent: '#f43f5e', class: 'series-threatscape' },
-                        'gct-field-notes': { name: 'GCT Cybersecurity Field Notes', accent: '#38bdf8', class: 'series-field-notes' },
-                        'cybersecurity-intelligence': { name: 'Cybersecurity Intelligence Series', accent: '#7c3aed', class: 'series-cybersecurity-intelligence' },
-                        'regulatory-compliance': { name: 'Cybersecurity Regulatory & Compliance Series', accent: '#f59e0b', class: 'series-regulatory-compliance' },
-                        'automation-engineering': { name: 'Automation & Engineering', accent: '#10b981', class: 'series-automation-engineering' },
-                        'research-whitepapers': { name: 'Research & Whitepapers', accent: '#c4b5fd', class: 'series-research-whitepapers' },
-                        '60abe20f-db1e-4e1c-87b0-2a163df609e4': { name: 'GCT THREATSCAPE', accent: '#f43f5e', class: 'series-threatscape' },
-                        'dac2f9ab-0df2-41e9-9dfc-0e6a79549a4c': { name: 'GCT Cybersecurity Field Notes', accent: '#38bdf8', class: 'series-field-notes' },
-                        '40580317-0092-470e-bc55-a16fc4fe23e5': { name: 'Cybersecurity Intelligence Series', accent: '#7c3aed', class: 'series-cybersecurity-intelligence' },
-                        '3c080890-182f-4d70-9295-7f3da2babdd7': { name: 'Cybersecurity Regulatory & Compliance Series', accent: '#f59e0b', class: 'series-regulatory-compliance' },
-                        '9d20122e-02dd-47c5-b67a-bf3f97930d4d': { name: 'Automation & Engineering', accent: '#10b981', class: 'series-automation-engineering' },
-                        '5bde1b8d-0d1b-449a-aaa9-b7c52ac3b517': { name: 'Research & Whitepapers', accent: '#c4b5fd', class: 'series-research-whitepapers' }
-                      };
-
-                      function escapeHtml(str) {
-                        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-                      }
-
-                      function resolveArticleImageUrl(rawPath, baseUrl) {
-                        if (!rawPath || typeof rawPath !== 'string') return null;
-                        const trimmed = rawPath.trim();
-                        if (!trimmed) return null;
-                        // Strict security filtering: reject unsafe schemes
-                        if (/^(?:javascript|data|file|vbscript):/i.test(trimmed)) return null;
-                        // Secure external HTTPS URLs pass through directly
-                        if (/^https:\/\//i.test(trimmed)) return trimmed;
-                        // Insecure http is rejected to ensure HTTPS-only compliance
-                        if (/^http:\/\//i.test(trimmed)) return null;
-                        try {
-                          const loc = new URL(baseUrl || window.location.href);
-                          const cleanRelative = trimmed.replace(/^\/+/, '');
-                          const baseDir = loc.pathname.substring(0, loc.pathname.lastIndexOf('/') + 1) || '/';
-                          return new URL(cleanRelative, loc.origin + baseDir).href;
-                        } catch (e) {
-                          return null;
-                        }
-                      }
-
-                      grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
-                      if (ordered.length === 1) grid.classList.add('featured-single');
-                      else if (ordered.length === 2) grid.classList.add('featured-dual');
-                      else if (ordered.length === 3) grid.classList.add('featured-trio');
-
-                      grid.innerHTML = ordered.map(a => {
-                        const meta = SERIES_MAP[a.category_id] || SERIES_MAP[a.series] || { name: 'Technical Paper', accent: '#c4b5fd', class: 'series-research-whitepapers' };
-                        const dateStr = a.published_at ? new Date(a.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Nov 2026';
-                        const resolvedImg = resolveArticleImageUrl(a.featured_image);
-                        const coverHtml = resolvedImg
-                          ? `<div class="insight-cover-wrap">
-                               <img src="${escapeHtml(resolvedImg)}" alt="${escapeHtml(a.title)}" class="insight-cover-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                               <div class="insight-cover-fallback" style="display: none; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
-                                 <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
-                                 <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
-                               </div>
-                             </div>`
-                          : `<div class="insight-cover-wrap">
-                               <div class="insight-cover-fallback" style="display: flex; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
-                                 <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
-                                 <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
-                               </div>
-                             </div>`;
-
-                        return `
-                          <a href="https://blog.greycircuit.tech/article.html?slug=${encodeURIComponent(a.slug)}" class="insight-card glass-panel article-card ${meta.class} reveal-on-scroll is-visible" data-series="${escapeHtml(a.category_id || '')}">
-                            ${coverHtml}
-                            <div class="insight-card-content">
-                              <div class="status-pill font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent}; border-color: ${meta.accent}44;">
-                                ${escapeHtml(meta.name)}
-                              </div>
-                              <h3 class="font-display">${escapeHtml(a.title)}</h3>
-                              <p>${escapeHtml(a.excerpt || '')}</p>
-                            </div>
-                            <div class="article-meta font-mono text-2xs">
-                              <span>By ${escapeHtml(a.author || 'Ajoy A G')}</span>
-                              <span>${a.reading_time_minutes || 5} min read • ${dateStr}</span>
-                            </div>
-                          </a>
-                        `;
-                      }).join('');
-                    }
-                  }
+            if (sec.section_key === 'hero') {
+              const headlineEl = document.querySelector('.hero-headline, h1.font-display');
+              if (headlineEl && data.headline) headlineEl.textContent = data.headline;
+              const subheadEl = document.querySelector('.hero-subheadline, p.hero-subhead');
+              if (subheadEl && data.subheadline) subheadEl.textContent = data.subheadline;
+              const eyebrowEl = document.querySelector('.hero-badge, .status-pill');
+              if (eyebrowEl && data.eyebrow) eyebrowEl.textContent = data.eyebrow;
+            } else if (sec.section_key === 'about') {
+              const taglineEl = document.querySelector('#about .section-heading-lg');
+              if (taglineEl && data.tagline) taglineEl.textContent = data.tagline;
+              const p1 = document.querySelector('#about .narrative-block p:first-of-type');
+              if (p1 && data.paragraph1) p1.textContent = data.paragraph1;
+              const p2 = document.querySelector('#about .narrative-block p:nth-of-type(2)');
+              if (p2 && data.paragraph2) p2.textContent = data.paragraph2;
+            } else if (sec.section_key === 'metrics' && Array.isArray(data.metrics)) {
+              const cards = document.querySelectorAll('.telemetry-card, .metric-card');
+              data.metrics.forEach((m, idx) => {
+                if (cards[idx]) {
+                  const valEl = cards[idx].querySelector('.telemetry-value, .metric-val, .metric-value, [data-counter-target]');
+                  const lblEl = cards[idx].querySelector('.telemetry-label, .metric-label, .metric-title');
+                  if (valEl && m.value) valEl.textContent = m.value;
+                  if (lblEl && m.label) lblEl.textContent = m.label;
                 }
-              } catch (e) {
-                console.warn('[GCT Insights] Dynamic popular hydration error:', e);
-              }
+              });
+            } else if (sec.section_key === 'sec03' && Array.isArray(data.standards)) {
+              const items = document.querySelectorAll('.outcomes-strip .outcome-item');
+              data.standards.forEach((st, idx) => {
+                if (items[idx]) {
+                  const kicker = items[idx].querySelector('.outcome-kicker');
+                  const strong = items[idx].querySelector('strong');
+                  const p = items[idx].querySelector('p');
+                  if (kicker && st.kicker) kicker.textContent = st.kicker;
+                  if (strong && st.title) strong.textContent = st.title;
+                  if (p && st.description) p.textContent = st.description;
+                }
+              });
+            } else if (sec.section_key === 'popular') {
+              popularHandled = true;
+              popularData = data;
+              hydrateInsightsSection(cfg, data);
+            } else if (sec.section_key === 'sec09') {
+              const emailLinks = document.querySelectorAll('a[href^="mailto:security@"]');
+              emailLinks.forEach(el => {
+                if (data.contactEmail) el.setAttribute('href', `mailto:${data.contactEmail}`);
+              });
             }
           }
-        } else if (sec.section_key === 'sec09') {
-          const emailLinks = document.querySelectorAll('a[href^="mailto:security@"]');
-          emailLinks.forEach(el => {
-            if (data.contactEmail) el.setAttribute('href', `mailto:${data.contactEmail}`);
-          });
         }
       }
     } catch (err) {
-      // Graceful fallback: maintain existing static markup
       console.debug('[GCT Dynamic CMS] Running in offline fallback mode.');
+    }
+
+    // Always ensure Section 08 insights are hydrated even if published_sections didn't include popular
+    if (!popularHandled) {
+      hydrateInsightsSection(cfg, popularData);
     }
   }
 
