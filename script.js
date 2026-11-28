@@ -345,7 +345,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     6. SUB-PAGE SEARCH & FILTERING (services/* & projects/project.html)
+     6. SUB-PAGE SEARCH & FILTERING (services/*)
      ------------------------------------------------------------------------ */
   function initSubpageDiscovery() {
     // Services sub-pages search
@@ -459,9 +459,9 @@
       catalogueUrl,
       getDetailUrl: (slug) => {
         if (isLocal) {
-          return `/projects/project.html?slug=${encodeURIComponent(slug)}`;
+          return `/projects/documentation.html?slug=${encodeURIComponent(slug)}`;
         }
-        return `https://labs.greycircuit.tech/project.html?slug=${encodeURIComponent(slug)}`;
+        return `https://labs.greycircuit.tech/documentation.html?slug=${encodeURIComponent(slug)}`;
       }
     };
   }
@@ -553,8 +553,8 @@
               ${tags.map(t => `<span>${escapeProjectHtml(t)}</span>`).join('')}
             </div>
             <div class="project-card-footer">
-              <a href="${detailUrl}" class="project-card-cta" aria-label="Explore ${escapeProjectHtml(title)} case study">
-                <span>Read Case Study</span>
+              <a href="${detailUrl}" class="project-card-cta" aria-label="Explore ${escapeProjectHtml(title)} documentation">
+                <span>Documentation</span>
                 <span class="cta-arrow" aria-hidden="true">→</span>
               </a>
             </div>

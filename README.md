@@ -21,8 +21,6 @@ Official production repository for the GreyCircuit Technologies corporate websit
 │   ├── logo_transparent.png # Corporate brand mark
 │   ├── profile.avif         # Authoritative executive identity portrait
 │   └── watermark.png        # Structural background grid watermark
-├── projects/                # Client case studies and engineering portfolio
-│   └── project.html
 ├── services/                # Corporate service offerings
 │   ├── automation-service/  # Automation engineering deep dive
 │   ├── cybersecurity-service/ # Zero-trust perimeter & cybersecurity deep dive
