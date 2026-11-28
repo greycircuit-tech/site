@@ -431,8 +431,150 @@
   }
 
   /* ------------------------------------------------------------------------
-     7. DYNAMIC CMS HYDRATION (SUPABASE + FAIL-SAFE LOCAL FALLBACK)
+     7. DYNAMIC CMS HYDRATION (BUILD LAB PROJECTS & INSIGHTS)
      ------------------------------------------------------------------------ */
+  function getCategoryPillClass(categorySlug, categoryName, index) {
+    const cat = String(categorySlug || categoryName || '').toLowerCase();
+    if (cat.includes('sec') || cat.includes('cyber') || cat.includes('cloud')) {
+      return 'status-pill-sec';
+    }
+    if (cat.includes('ai') || cat.includes('agent') || cat.includes('soft')) {
+      return 'status-pill-ai';
+    }
+    if (cat.includes('ops') || cat.includes('auto') || cat.includes('iot') || cat.includes('robot')) {
+      return 'status-pill-ops';
+    }
+    const defaults = ['status-pill-sec', 'status-pill-ops', 'status-pill-ai'];
+    return defaults[index % defaults.length];
+  }
+
+  function getLabUrls(cfg) {
+    const isLocal = typeof window !== 'undefined' && (
+      window.location.hostname === '127.0.0.1' || 
+      window.location.hostname === 'localhost' ||
+      window.location.protocol === 'file:'
+    );
+    const catalogueUrl = isLocal ? '/projects/' : 'https://labs.greycircuit.tech';
+    return {
+      catalogueUrl,
+      getDetailUrl: (slug) => {
+        if (isLocal) {
+          return `/projects/project.html?slug=${encodeURIComponent(slug)}`;
+        }
+        return `https://labs.greycircuit.tech/project.html?slug=${encodeURIComponent(slug)}`;
+      }
+    };
+  }
+
+  async function hydrateProjectsSection(cfg) {
+    const grid = document.getElementById('featured-projects-grid');
+    if (!grid) return;
+
+    const { catalogueUrl, getDetailUrl } = getLabUrls(cfg);
+
+    // Update section links to point to Build Lab
+    const allLink = document.getElementById('section-04-all-link');
+    if (allLink) allLink.setAttribute('href', catalogueUrl);
+
+    const footerCta = document.getElementById('section-04-footer-cta');
+    if (footerCta) footerCta.setAttribute('href', catalogueUrl);
+
+    try {
+      if (!cfg || !cfg.supabaseUrl || !cfg.anonKey) {
+        throw new Error('Supabase client credentials not configured');
+      }
+
+      // Query top 3 published, visible, featured projects sorted by sort_order
+      const res = await fetch(
+        `${cfg.supabaseUrl}/rest/v1/lab_projects?status=eq.published&visibility=eq.true&is_featured=eq.true&order=sort_order.asc&limit=3`,
+        {
+          headers: {
+            apikey: cfg.anonKey,
+            Authorization: `Bearer ${cfg.anonKey}`
+          }
+        }
+      );
+
+      if (!res.ok) {
+        throw new Error(`Failed to fetch featured lab projects: HTTP ${res.status}`);
+      }
+
+      const projects = await res.json();
+      if (!Array.isArray(projects)) {
+        throw new Error('Invalid project response format');
+      }
+
+      // Defensive integrity filter: Strictly published, visible, featured
+      const validProjects = projects.filter(
+        p => p && p.status === 'published' && p.visibility === true && p.is_featured === true && p.slug && p.title
+      );
+
+      // Handle Empty State: 0 featured projects
+      if (validProjects.length === 0) {
+        grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+        grid.innerHTML = `
+          <div class="empty-projects-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px dashed rgba(255, 255, 255, 0.1); border-radius: 12px; background: rgba(255, 255, 255, 0.015);">
+            <p style="margin: 0; font-size: 13px; color: var(--text-secondary);">No featured engineering projects are currently spotlighted. Explore our active systems and releases in the Build Lab catalogue.</p>
+            <a href="${catalogueUrl}" class="header-link font-mono mt-3" style="display: inline-block; font-size: 12px; color: #7dd3fc; text-decoration: none;">Explore Build Lab Catalogue →</a>
+          </div>
+        `;
+        return;
+      }
+
+      // Dynamic Grid Balancing
+      grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+      if (validProjects.length === 1) grid.classList.add('featured-single');
+      else if (validProjects.length === 2) grid.classList.add('featured-dual');
+      else if (validProjects.length >= 3) grid.classList.add('featured-trio');
+
+      const escapeProjectHtml = (str) => {
+        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      };
+
+      // Render Project Preview Cards matching exact corporate design system
+      grid.innerHTML = validProjects.map((p, idx) => {
+        const slotNum = String(p.sort_order || idx + 1).padStart(2, '0');
+        const pillClass = getCategoryPillClass(p.category_slug, p.category_name, idx);
+        const categoryDisplay = (p.category_name || p.category_slug || 'Engineering').toUpperCase();
+        const title = p.title || 'Untitled Project';
+        const desc = p.short_description || p.tagline || '';
+        const tags = (Array.isArray(p.technologies) && p.technologies.length > 0 ? p.technologies : (p.tags || [])).slice(0, 3);
+        const detailUrl = getDetailUrl(p.slug);
+
+        return `
+          <article class="project-preview-card glass-panel reveal-on-scroll is-visible">
+            <div class="project-card-meta">
+              <span class="project-card-kicker font-mono text-2xs text-grey-500">CASE STUDY // ${slotNum}</span>
+              <span class="status-pill ${pillClass}">${escapeProjectHtml(categoryDisplay)}</span>
+            </div>
+            <h3 class="font-display">${escapeProjectHtml(title)}</h3>
+            <p>${escapeProjectHtml(desc)}</p>
+            <div class="project-tags">
+              ${tags.map(t => `<span>${escapeProjectHtml(t)}</span>`).join('')}
+            </div>
+            <div class="project-card-footer">
+              <a href="${detailUrl}" class="project-card-cta" aria-label="Explore ${escapeProjectHtml(title)} case study">
+                <span>Read Case Study</span>
+                <span class="cta-arrow" aria-hidden="true">→</span>
+              </a>
+            </div>
+          </article>
+        `;
+      }).join('');
+
+    } catch (err) {
+      console.warn('[GCT Section 04] Featured projects query fallback:', err.message);
+      if (!grid.querySelector('.project-preview-card')) {
+        grid.innerHTML = `
+          <div class="empty-projects-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px dashed rgba(255, 255, 255, 0.1); border-radius: 12px; background: rgba(255, 255, 255, 0.015);">
+            <p style="margin: 0; font-size: 13px; color: var(--text-secondary);">Direct connectivity to Build Lab is currently operating in offline mode.</p>
+            <a href="${catalogueUrl}" class="header-link font-mono mt-3" style="display: inline-block; font-size: 12px; color: #7dd3fc; text-decoration: none;">Open Build Lab Directory →</a>
+          </div>
+        `;
+      }
+    }
+  }
+
   async function hydrateInsightsSection(cfg, popularData) {
     const grid = document.getElementById('insights-grid');
     if (!grid) return;
@@ -589,7 +731,7 @@
              </div>`;
 
         // Direct canonical article URL on public blog
-        const articleUrl = `https://blog.greycircuit.tech/article?slug=${encodeURIComponent(a.slug)}`;
+        const articleUrl = `https://blogs.greycircuit.tech/article?slug=${encodeURIComponent(a.slug)}`;
 
         return `
           <a href="${articleUrl}" class="insight-card glass-panel article-card ${meta.class} reveal-on-scroll is-visible" data-series="${escapeHtml(catSlug)}">
@@ -615,7 +757,7 @@
       grid.innerHTML = `
         <div class="insights-error-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px solid rgba(244, 63, 94, 0.25); border-radius: 12px; background: rgba(244, 63, 94, 0.03);">
           <p style="margin: 0 0 0.5rem; font-size: 13px; color: #f43f5e; font-weight: 500;">Unable to load publications at this time.</p>
-          <p style="margin: 0; font-size: 12px; color: var(--text-muted);">Please check back shortly or <a href="https://blog.greycircuit.tech" style="color: var(--accent-cyan); text-decoration: underline;" target="_blank" rel="noopener noreferrer">browse all publications directly on the blog ↗</a></p>
+          <p style="margin: 0; font-size: 12px; color: var(--text-muted);">Please check back shortly or <a href="https://blogs.greycircuit.tech" style="color: var(--accent-cyan); text-decoration: underline;" target="_blank" rel="noopener noreferrer">browse all publications directly on the blog ↗</a></p>
         </div>
       `;
     }
@@ -624,6 +766,9 @@
   async function initDynamicCmsContent() {
     const cfg = window.__GCT_CONFIG__ || null;
     if (!cfg || !cfg.supabaseUrl || !cfg.anonKey) return;
+
+    // Hydrate Section 04 — Engineered Outcomes from Build Lab Featured Projects
+    hydrateProjectsSection(cfg);
 
     let popularHandled = false;
     let popularData = null;
