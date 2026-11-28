@@ -787,7 +787,17 @@
 
             if (sec.section_key === 'hero') {
               const headlineEl = document.querySelector('.hero-headline, h1.font-display');
-              if (headlineEl && data.headline) headlineEl.textContent = data.headline;
+              if (headlineEl && data.headline) {
+                const words = data.headline.trim().split(/\s+/);
+                if (words.length === 3) {
+                  headlineEl.innerHTML = `
+                    <span class="hero-line hero-line-1"><span class="hero-word">${escapeHtml(words[0])}</span> <span class="hero-word text-gradient-slate">${escapeHtml(words[1])}</span></span>
+                    <span class="hero-line hero-line-2"><span class="hero-word">${escapeHtml(words[2])}</span></span>
+                  `;
+                } else {
+                  headlineEl.textContent = data.headline;
+                }
+              }
               const subheadEl = document.querySelector('.hero-subheadline, p.hero-subhead');
               if (subheadEl && data.subheadline) subheadEl.textContent = data.subheadline;
               const eyebrowEl = document.querySelector('.hero-badge, .status-pill');
