@@ -433,6 +433,10 @@
   /* ------------------------------------------------------------------------
      7. DYNAMIC CMS HYDRATION (BUILD LAB PROJECTS & INSIGHTS)
      ------------------------------------------------------------------------ */
+  function escapeHtml(str) {
+    return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
   function getCategoryPillClass(categorySlug, categoryName, index) {
     const cat = String(categorySlug || categoryName || '').toLowerCase();
     if (cat.includes('sec') || cat.includes('cyber') || cat.includes('cloud')) {
@@ -504,10 +508,10 @@
         throw new Error('Invalid project response format');
       }
 
-      // Defensive integrity filter: Strictly published, visible, featured
-      const validProjects = projects.filter(
-        p => p && p.status === 'published' && p.visibility === true && p.is_featured === true && p.slug && p.title
-      );
+      // Defensive integrity filter: Strictly published, visible, featured, ordered by sort_order
+      const validProjects = projects
+        .filter(p => p && p.status === 'published' && p.visibility === true && p.is_featured === true && p.slug && p.title)
+        .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
 
       // Handle Empty State: 0 featured projects
       if (validProjects.length === 0) {
@@ -527,9 +531,7 @@
       else if (validProjects.length === 2) grid.classList.add('featured-dual');
       else if (validProjects.length >= 3) grid.classList.add('featured-trio');
 
-      const escapeProjectHtml = (str) => {
-        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      };
+      const escapeProjectHtml = escapeHtml;
 
       // Render Project Preview Cards matching exact corporate design system
       grid.innerHTML = validProjects.map((p, idx) => {
@@ -597,7 +599,8 @@
       }
 
       let articles = [];
-      const pinnedSlugs = Array.isArray(popularData && popularData.pinnedSlugs)
+      const hasExplicitPinned = Boolean(popularData && Array.isArray(popularData.pinnedSlugs));
+      const pinnedSlugs = hasExplicitPinned
         ? popularData.pinnedSlugs.filter(Boolean).slice(0, 3)
         : [];
 
@@ -606,12 +609,13 @@
         try {
           const inFilter = pinnedSlugs.map(s => `"${s}"`).join(',');
           const pinnedRes = await fetch(
-            `${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&slug=in.(${inFilter})&select=id,title,slug,status,excerpt,featured_image,reading_time_minutes,published_at,category_id,categories(id,name,slug,accent_color)`,
+            `${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&slug=in.(${inFilter})&select=id,title,slug,status,excerpt,featured_image,reading_time_minutes,published_at,category_id,categories(id,name,slug,accent_color),authors(id,name)`,
             { headers: { apikey: cfg.anonKey } }
           );
           if (pinnedRes.ok) {
             const fetchedPinned = await pinnedRes.json();
             if (Array.isArray(fetchedPinned)) {
+              // Strictly preserve exact CMS slot order
               articles = pinnedSlugs
                 .map(s => fetchedPinned.find(a => a.slug === s && (!a.status || a.status === 'published')))
                 .filter(Boolean);
@@ -622,23 +626,23 @@
         }
       }
 
-      // Step B: Backfill with latest published articles if pinned slugs returned < 3 (or 0)
-      if (articles.length < 3) {
+      // Step B: ONLY backfill with latest published articles if NO pinned configuration was provided at all
+      // Empty CMS slots must strictly remain empty and not be populated with unrelated articles
+      if (!hasExplicitPinned && articles.length < 3) {
         const recentRes = await fetch(
-          `${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&select=id,title,slug,status,excerpt,featured_image,reading_time_minutes,published_at,category_id,categories(id,name,slug,accent_color)&order=published_at.desc&limit=6`,
+          `${cfg.supabaseUrl}/rest/v1/articles?status=eq.published&select=id,title,slug,status,excerpt,featured_image,reading_time_minutes,published_at,category_id,categories(id,name,slug,accent_color),authors(id,name)&order=published_at.desc&limit=6`,
           { headers: { apikey: cfg.anonKey } }
         );
-        if (!recentRes.ok) {
-          throw new Error(`Failed to fetch articles: HTTP ${recentRes.status}`);
-        }
-        const recentArticles = await recentRes.json();
-        if (Array.isArray(recentArticles)) {
-          const existingSlugs = new Set(articles.map(a => a.slug));
-          for (const ra of recentArticles) {
-            if (articles.length >= 3) break;
-            if (ra && (!ra.status || ra.status === 'published') && !existingSlugs.has(ra.slug)) {
-              articles.push(ra);
-              existingSlugs.add(ra.slug);
+        if (recentRes.ok) {
+          const recentArticles = await recentRes.json();
+          if (Array.isArray(recentArticles)) {
+            const existingSlugs = new Set(articles.map(a => a.slug));
+            for (const ra of recentArticles) {
+              if (articles.length >= 3) break;
+              if (ra && (!ra.status || ra.status === 'published') && !existingSlugs.has(ra.slug)) {
+                articles.push(ra);
+                existingSlugs.add(ra.slug);
+              }
             }
           }
         }
@@ -679,10 +683,6 @@
         '5bde1b8d-0d1b-449a-aaa9-b7c52ac3b517': { name: 'Research & Whitepapers', accent: '#c4b5fd', class: 'series-research-whitepapers' }
       };
 
-      function escapeHtml(str) {
-        return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-      }
-
       function resolveArticleImageUrl(rawPath, baseUrl) {
         if (!rawPath || typeof rawPath !== 'string') return null;
         const trimmed = rawPath.trim();
@@ -710,6 +710,7 @@
           class: mapped.class || 'series-research-whitepapers'
         };
 
+        const authorName = (a.authors && a.authors.name) || a.author || 'Ajoy A G';
         const dateStr = a.published_at
           ? new Date(a.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
           : 'Nov 2026';
@@ -744,7 +745,7 @@
               <p>${escapeHtml(a.excerpt || '')}</p>
             </div>
             <div class="article-meta font-mono text-2xs">
-              <span>By ${escapeHtml(a.author || 'Ajoy A G')} • ${dateStr}</span>
+              <span>By ${escapeHtml(authorName)} • ${dateStr}</span>
               <span class="article-read-action font-mono text-2xs" style="color: ${meta.accent};">Read Publication <span aria-hidden="true">→</span></span>
             </div>
           </a>
