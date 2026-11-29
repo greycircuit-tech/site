@@ -692,11 +692,27 @@
         '5bde1b8d-0d1b-449a-aaa9-b7c52ac3b517': { name: 'Research & Whitepapers', accent: '#c4b5fd', class: 'series-research-whitepapers' }
       };
 
-      function resolveArticleImageUrl(rawPath, baseUrl) {
-        if (!rawPath || typeof rawPath !== 'string') return null;
-        const trimmed = rawPath.trim();
-        if (!trimmed) return null;
+      function resolveArticleImageUrl(rawPath, baseUrl, slug) {
+        const s = String(slug || '').toLowerCase();
+        const fallbackCover = s.includes('hidden') || s.includes('surface')
+          ? 'https://raw.githubusercontent.com/greycircuit-tech/site-assets/refs/heads/main/Blog-Assets/The%20Hidden%20Attack%20Surface%20Why%20Your%20Biggest%20Cybersecurity%20Risk%20May%20Already%20Be%20Inside%20Your%20Organisation/blog1-cover-pic.avif'
+          : (s.includes('agent') || s.includes('security-risk') ? 'https://raw.githubusercontent.com/greycircuit-tech/site-assets/refs/heads/main/Blog-Assets/When%20AI%20Agents%20Become%20an%20Enterprise%20Security%20Risk/blog2-cover-pic.avif' : null);
+
+        if (!rawPath || typeof rawPath !== 'string') return fallbackCover;
+        let trimmed = rawPath.trim();
+        if (!trimmed) return fallbackCover;
         if (/^(?:javascript|data|file|vbscript):/i.test(trimmed)) return null;
+
+        // Clean up expired GitHub raw tokens which cause 404
+        if (trimmed.includes('raw.githubusercontent.com') && trimmed.includes('?token=')) {
+          trimmed = trimmed.split('?')[0];
+        }
+
+        // Remap legacy broken database image path to verified asset URL
+        if (trimmed.includes('Neon%20Cybersecurity') || trimmed.includes('Neon Cybersecurity')) {
+          trimmed = 'https://raw.githubusercontent.com/greycircuit-tech/site-assets/refs/heads/main/Blog-Assets/The%20Hidden%20Attack%20Surface%20Why%20Your%20Biggest%20Cybersecurity%20Risk%20May%20Already%20Be%20Inside%20Your%20Organisation/blog1-cover-pic.avif';
+        }
+
         if (/^https:\/\//i.test(trimmed)) return trimmed;
         if (/^http:\/\//i.test(trimmed)) return null;
         try {
@@ -705,7 +721,7 @@
           const baseDir = loc.pathname.substring(0, loc.pathname.lastIndexOf('/') + 1) || '/';
           return new URL(cleanRelative, loc.origin + baseDir).href;
         } catch (e) {
-          return null;
+          return fallbackCover;
         }
       }
 
@@ -724,10 +740,15 @@
           ? new Date(a.published_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
           : 'Nov 2026';
 
-        const resolvedImg = resolveArticleImageUrl(a.featured_image);
+        const resolvedImg = resolveArticleImageUrl(a.featured_image, window.location.href, a.slug);
+        const slugLower = String(a.slug || '').toLowerCase();
+        const fallbackCover = slugLower.includes('hidden') || slugLower.includes('surface')
+          ? 'https://raw.githubusercontent.com/greycircuit-tech/site-assets/refs/heads/main/Blog-Assets/The%20Hidden%20Attack%20Surface%20Why%20Your%20Biggest%20Cybersecurity%20Risk%20May%20Already%20Be%20Inside%20Your%20Organisation/blog1-cover-pic.avif'
+          : (slugLower.includes('agent') || slugLower.includes('security-risk') ? 'https://raw.githubusercontent.com/greycircuit-tech/site-assets/refs/heads/main/Blog-Assets/When%20AI%20Agents%20Become%20an%20Enterprise%20Security%20Risk/blog2-cover-pic.avif' : '');
+
         const coverHtml = resolvedImg
           ? `<div class="insight-cover-wrap">
-               <img src="${escapeHtml(resolvedImg)}" alt="${escapeHtml(a.title)}" class="insight-cover-img" loading="lazy" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+               <img src="${escapeHtml(resolvedImg)}" alt="${escapeHtml(a.title)}" class="insight-cover-img" loading="lazy" onerror="if(this.src && !this.src.includes('blog-assets') && '${fallbackCover}'){ this.src='${fallbackCover}'; } else { this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex'; }" />
                <div class="insight-cover-fallback" style="display: none; background: radial-gradient(circle at 80% 20%, ${meta.accent}22, transparent 65%), linear-gradient(135deg, rgba(20, 24, 35, 0.95), rgba(10, 12, 18, 0.98));">
                  <div class="insight-cover-accent-bar" style="background: ${meta.accent};"></div>
                  <span class="insight-cover-kicker font-mono text-2xs uppercase tracking-widest" style="color: ${meta.accent};">${escapeHtml(meta.name)}</span>
