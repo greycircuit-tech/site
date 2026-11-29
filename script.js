@@ -510,7 +510,7 @@
 
       // Defensive integrity filter: Strictly published, visible, featured, ordered by sort_order
       const validProjects = projects
-        .filter(p => p && p.status === 'published' && p.visibility === true && p.is_featured === true && p.slug && p.title)
+        .filter(p => p && p.status === 'published' && p.visibility === true && p.is_featured === true && p.slug && p.title && (Number.isInteger(p.sort_order) ? p.sort_order > 0 : true))
         .sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
 
       // Handle Empty State: 0 featured projects
@@ -566,14 +566,13 @@
 
     } catch (err) {
       console.warn('[GCT Section 04] Featured projects query fallback:', err.message);
-      if (!grid.querySelector('.project-preview-card')) {
-        grid.innerHTML = `
-          <div class="empty-projects-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px dashed rgba(255, 255, 255, 0.1); border-radius: 12px; background: rgba(255, 255, 255, 0.015);">
-            <p style="margin: 0; font-size: 13px; color: var(--text-secondary);">Direct connectivity to Build Lab is currently operating in offline mode.</p>
-            <a href="${catalogueUrl}" class="header-link font-mono mt-3" style="display: inline-block; font-size: 12px; color: #7dd3fc; text-decoration: none;">Open Build Lab Directory →</a>
-          </div>
-        `;
-      }
+      grid.classList.remove('featured-single', 'featured-dual', 'featured-trio');
+      grid.innerHTML = `
+        <div class="empty-projects-state font-jetbrains text-muted text-center py-4" style="grid-column: 1 / -1; padding: 2.5rem 1rem; border: 1px dashed rgba(255, 255, 255, 0.1); border-radius: 12px; background: rgba(255, 255, 255, 0.015);">
+          <p style="margin: 0; font-size: 13px; color: var(--text-secondary);">No featured engineering projects are currently spotlighted. Explore our active systems and releases in the Build Lab catalogue.</p>
+          <a href="${catalogueUrl}" class="header-link font-mono mt-3" style="display: inline-block; font-size: 12px; color: #7dd3fc; text-decoration: none;">Explore Build Lab Catalogue →</a>
+        </div>
+      `;
     }
   }
 
@@ -600,9 +599,19 @@
 
       let articles = [];
       const hasExplicitPinned = Boolean(popularData && Array.isArray(popularData.pinnedSlugs));
-      const pinnedSlugs = hasExplicitPinned
-        ? popularData.pinnedSlugs.filter(Boolean).slice(0, 3)
-        : [];
+      const rawPinnedSlugs = hasExplicitPinned ? popularData.pinnedSlugs : [];
+
+      // Sanitize and deduplicate pinned slugs preserving exact slot order
+      const seenSlugs = new Set();
+      const pinnedSlugs = [];
+      for (const s of rawPinnedSlugs) {
+        if (!s || typeof s !== 'string') continue;
+        const norm = s.trim();
+        if (norm && !seenSlugs.has(norm.toLowerCase())) {
+          seenSlugs.add(norm.toLowerCase());
+          pinnedSlugs.push(norm);
+        }
+      }
 
       // Step A: Attempt to retrieve pinned articles if specified
       if (pinnedSlugs.length > 0) {
@@ -617,7 +626,7 @@
             if (Array.isArray(fetchedPinned)) {
               // Strictly preserve exact CMS slot order
               articles = pinnedSlugs
-                .map(s => fetchedPinned.find(a => a.slug === s && (!a.status || a.status === 'published')))
+                .map(s => fetchedPinned.find(a => a && a.slug && a.slug.trim().toLowerCase() === s.toLowerCase() && (!a.status || a.status === 'published')))
                 .filter(Boolean);
             }
           }
